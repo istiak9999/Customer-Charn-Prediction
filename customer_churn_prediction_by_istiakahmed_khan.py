@@ -1,3 +1,5 @@
+﻿# Standalone Python version of the self-contained Colab notebook.
+# Run from the project root with: python customer_churn_prediction_by_istiakahmed_khan.py
 """End-to-end exploratory analysis and baseline modeling for Telco churn.
 
 Run from the project root:
@@ -53,7 +55,6 @@ CATEGORICAL_CANDIDATES = [
 PALETTE = {"No": "#2a9d8f", "Yes": "#e76f51"}
 sns.set_theme(style="whitegrid", context="notebook", palette="deep")
 
-
 def load_data(path: Path) -> pd.DataFrame:
     """Read and validate the source data, keeping the customer ID out of X."""
     data = pd.read_csv(path)
@@ -97,7 +98,6 @@ def profile_data(data: pd.DataFrame, output_dir: Path) -> None:
     print(f"Customers: {len(data):,} | churn rate: {(data[TARGET] == 'Yes').mean():.1%}")
     print(f"Missing TotalCharges: {data['TotalCharges'].isna().sum():,}")
     print("Target counts:\n", target)
-
 
 def categorical_churn_chart(data: pd.DataFrame, columns: list[str], output_dir: Path,
                             show: bool, filename: str, title: str) -> None:
@@ -147,11 +147,11 @@ def exploratory_analysis(data: pd.DataFrame, output_dir: Path, show: bool) -> No
     sns.histplot(data=data, x="tenure", hue=TARGET, bins=30, stat="density",
                  common_norm=False, element="step", fill=False, palette=PALETTE, ax=axes[0, 0])
     axes[0, 0].set(title="Tenure distribution by outcome", xlabel="Tenure (months)")
-    sns.boxplot(data=data, x=TARGET, y="MonthlyCharges", hue=TARGET, palette=PALETTE,
-                legend=False, ax=axes[0, 1])
+    sns.boxplot(data=data, x=TARGET, y="MonthlyCharges",
+                palette=[PALETTE["No"], PALETTE["Yes"]], ax=axes[0, 1])
     axes[0, 1].set(title="Monthly charges by outcome", xlabel="Churn", ylabel="Monthly charges")
-    sns.boxplot(data=data, x=TARGET, y="TotalCharges", hue=TARGET, palette=PALETTE,
-                showfliers=False, legend=False, ax=axes[1, 0])
+    sns.boxplot(data=data, x=TARGET, y="TotalCharges",
+                palette=[PALETTE["No"], PALETTE["Yes"]], showfliers=False, ax=axes[1, 0])
     axes[1, 0].set(title="Total charges by outcome", xlabel="Churn", ylabel="Total charges")
     sns.scatterplot(data=data.sample(min(1800, len(data)), random_state=RANDOM_STATE),
                     x="tenure", y="MonthlyCharges", hue=TARGET, alpha=.45, s=22,
@@ -163,7 +163,7 @@ def exploratory_analysis(data: pd.DataFrame, output_dir: Path, show: bool) -> No
     cohort = data.copy()
     cohort["TenureGroup"] = pd.cut(cohort["tenure"],
                                    bins=[-1, 6, 12, 24, 48, 72],
-                                   labels=["0–6", "7–12", "13–24", "25–48", "49–72"])
+                                   labels=["0â€“6", "7â€“12", "13â€“24", "25â€“48", "49â€“72"])
     pivot = cohort.pivot_table(index="TenureGroup", columns="Contract", values=TARGET,
                                aggfunc=lambda s: (s == "Yes").mean(), observed=False)
     fig, ax = plt.subplots(figsize=(9, 5))
@@ -197,6 +197,43 @@ def exploratory_analysis(data: pd.DataFrame, output_dir: Path, show: bool) -> No
     if lift_rows:
         pd.concat(lift_rows, ignore_index=True).to_csv(output_dir / "segment_churn_rates.csv", index=False)
 
+    # A short text summary makes the tables easier to interpret and updates
+    # automatically when the input dataset changes.
+    overall = (data[TARGET] == "Yes").mean()
+    churned = data.loc[data[TARGET] == "Yes"]
+    stayed = data.loc[data[TARGET] == "No"]
+    lines = [
+        "DATA-DRIVEN CHURN FINDINGS",
+        f"Customers analyzed: {len(data):,}",
+        f"Overall churn: {overall:.1%} ({len(churned):,} customers)",
+        f"Median tenure â€” churned: {churned['tenure'].median():.1f} months; "
+        f"stayed: {stayed['tenure'].median():.1f} months.",
+        f"Mean monthly charges â€” churned: {churned['MonthlyCharges'].mean():.2f}; "
+        f"stayed: {stayed['MonthlyCharges'].mean():.2f}.",
+        "Highest churn-rate segments with at least 50 customers (descriptive, not causal):",
+    ]
+    segment_rows = []
+    for column in ["Contract", "PaymentMethod", "InternetService", "OnlineSecurity", "TechSupport"]:
+        if column not in data:
+            continue
+        grouped = data.groupby(column, dropna=False)[TARGET].agg(
+            customers="size", churned=lambda s: (s == "Yes").sum())
+        grouped["churn_rate"] = grouped["churned"] / grouped["customers"]
+        grouped = grouped[grouped["customers"] >= 50].sort_values("churn_rate", ascending=False)
+        if not grouped.empty:
+            group_name = str(grouped.index[0])
+            segment_rows.append(
+                f"- {column} = {group_name}: {grouped.iloc[0]['churn_rate']:.1%} churn "
+                f"({int(grouped.iloc[0]['customers']):,} customers; "
+                f"{grouped.iloc[0]['churn_rate'] / overall:.2f}Ã— overall rate)."
+            )
+    lines.extend(segment_rows or ["- No category groups met the minimum size."])
+    lines.extend([
+        "",
+        "Interpretation: group rates describe association in this sample. They do not identify why a customer churned or establish that a service or contract caused churn.",
+    ])
+    (output_dir / "analysis_findings.txt").write_text("\n".join(lines), encoding="utf-8")
+    print("\n".join(lines))
 
 def build_preprocessor(numeric: list[str], categorical: list[str]) -> ColumnTransformer:
     numeric_pipe = Pipeline([
@@ -212,7 +249,6 @@ def build_preprocessor(numeric: list[str], categorical: list[str]) -> ColumnTran
         ("categorical", categorical_pipe, categorical),
     ])
 
-
 def model_analysis(data: pd.DataFrame, output_dir: Path, show: bool) -> None:
     """Compare a small set of baselines and report threshold-aware metrics."""
     feature_cols = [c for c in data.columns if c not in {TARGET, "customerID"}]
@@ -220,8 +256,12 @@ def model_analysis(data: pd.DataFrame, output_dir: Path, show: bool) -> None:
     categorical = [c for c in feature_cols if c not in numeric]
     X = data[feature_cols]
     y = (data[TARGET] == "Yes").astype(int)
-    X_train, X_test, y_train, y_test = train_test_split(
+    X_train_all, X_test, y_train_all, y_test = train_test_split(
         X, y, test_size=.25, random_state=RANDOM_STATE, stratify=y
+    )
+    X_train, X_valid, y_train, y_valid = train_test_split(
+        X_train_all, y_train_all, test_size=.2, random_state=RANDOM_STATE + 1,
+        stratify=y_train_all
     )
 
     models = {
@@ -235,16 +275,20 @@ def model_analysis(data: pd.DataFrame, output_dir: Path, show: bool) -> None:
     fitted = {}
     score_rows = []
     probabilities = {}
+    validation_probabilities = {}
     for name, estimator in models.items():
         pipe = Pipeline([("preprocess", build_preprocessor(numeric, categorical)),
                          ("model", estimator)])
         pipe.fit(X_train, y_train)
+        valid_prob = pipe.predict_proba(X_valid)[:, 1]
         prob = pipe.predict_proba(X_test)[:, 1]
         pred = (prob >= .5).astype(int)
         fitted[name] = pipe
         probabilities[name] = prob
+        validation_probabilities[name] = valid_prob
         score_rows.append({
             "model": name,
+            "validation_pr_auc": average_precision_score(y_valid, valid_prob),
             "roc_auc": roc_auc_score(y_test, prob),
             "pr_auc": average_precision_score(y_test, prob),
             "balanced_accuracy_at_0_5": balanced_accuracy_score(y_test, pred),
@@ -252,7 +296,7 @@ def model_analysis(data: pd.DataFrame, output_dir: Path, show: bool) -> None:
             "recall_at_0_5": recall_score(y_test, pred, zero_division=0),
             "f1_at_0_5": f1_score(y_test, pred, zero_division=0),
         })
-    scores = pd.DataFrame(score_rows).sort_values("pr_auc", ascending=False)
+    scores = pd.DataFrame(score_rows).sort_values("validation_pr_auc", ascending=False)
     scores.to_csv(output_dir / "model_comparison.csv", index=False)
     print("\nHoldout model comparison (positive class = churn):\n", scores.to_string(index=False))
 
@@ -268,7 +312,7 @@ def model_analysis(data: pd.DataFrame, output_dir: Path, show: bool) -> None:
     axes[0].set(title="ROC curves", xlabel="False positive rate", ylabel="True positive rate")
     axes[1].axhline(y_test.mean(), linestyle="--", color="grey", linewidth=1,
                     label=f"Churn prevalence ({y_test.mean():.1%})")
-    axes[1].set(title="Precision–recall curves", xlabel="Recall", ylabel="Precision", xlim=(0, 1), ylim=(0, 1))
+    axes[1].set(title="Precisionâ€“recall curves", xlabel="Recall", ylabel="Precision", xlim=(0, 1), ylim=(0, 1))
     for ax in axes:
         ax.legend(fontsize=8, loc="lower right")
     save_figure(fig, output_dir, "06_model_roc_and_precision_recall", show)
@@ -276,15 +320,15 @@ def model_analysis(data: pd.DataFrame, output_dir: Path, show: bool) -> None:
     best_name = scores.iloc[0]["model"]
     best_model = fitted[best_name]
     best_prob = probabilities[best_name]
-    # Threshold sweep exposes the precision/recall trade-off. The selected point
-    # maximizes F1 on the held-out data for illustration; use validation data for
-    # threshold selection before any operational deployment.
+    best_valid_prob = validation_probabilities[best_name]
+    # Select the model and illustrative threshold on validation data; reserve the
+    # test set for the final metrics and confusion matrix.
     thresholds = np.linspace(.1, .9, 81)
     sweep = pd.DataFrame({
         "threshold": thresholds,
-        "precision": [precision_score(y_test, best_prob >= t, zero_division=0) for t in thresholds],
-        "recall": [recall_score(y_test, best_prob >= t, zero_division=0) for t in thresholds],
-        "f1": [f1_score(y_test, best_prob >= t, zero_division=0) for t in thresholds],
+        "precision": [precision_score(y_valid, best_valid_prob >= t, zero_division=0) for t in thresholds],
+        "recall": [recall_score(y_valid, best_valid_prob >= t, zero_division=0) for t in thresholds],
+        "f1": [f1_score(y_valid, best_valid_prob >= t, zero_division=0) for t in thresholds],
     })
     sweep.to_csv(output_dir / "threshold_metrics.csv", index=False)
     selected = float(sweep.loc[sweep["f1"].idxmax(), "threshold"])
@@ -292,7 +336,7 @@ def model_analysis(data: pd.DataFrame, output_dir: Path, show: bool) -> None:
     for metric in ["precision", "recall", "f1"]:
         ax.plot(sweep["threshold"], sweep[metric], label=metric.title())
     ax.axvline(selected, color="black", linestyle="--", label=f"Best F1 threshold ({selected:.2f})")
-    ax.set(title=f"Threshold trade-offs: {best_name}", xlabel="Probability threshold", ylabel="Score", ylim=(0, 1))
+    ax.set(title=f"Validation threshold trade-offs: {best_name}", xlabel="Probability threshold", ylabel="Score", ylim=(0, 1))
     ax.legend()
     save_figure(fig, output_dir, "07_threshold_tradeoff", show)
 
@@ -306,7 +350,7 @@ def model_analysis(data: pd.DataFrame, output_dir: Path, show: bool) -> None:
     report = classification_report(y_test, prediction, target_names=["Stayed", "Churned"],
                                    output_dict=True, zero_division=0)
     pd.DataFrame(report).T.to_csv(output_dir / "best_model_classification_report.csv")
-    print(f"\nBest PR-AUC model: {best_name}; illustrative F1 threshold: {selected:.2f}")
+    print(f"\nValidation-selected model: {best_name}; validation F1 threshold: {selected:.2f}")
     print(classification_report(y_test, prediction, target_names=["Stayed", "Churned"], zero_division=0))
 
     # Permutation importance is computed against the untouched holdout set and
@@ -338,7 +382,6 @@ def main() -> None:
     if not args.data.exists():
         raise FileNotFoundError(f"CSV not found: {args.data}")
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    warnings.filterwarnings("ignore", category=FutureWarning)
     data = load_data(args.data)
     profile_data(data, args.output_dir)
     exploratory_analysis(data, args.output_dir, args.show)
